@@ -2,6 +2,8 @@
 #include "picture.h"
 #include "helper.h"
 #include <iostream>
+#include <cstdlib>
+#include <ctime>
 using namespace std;
 
 const int WIN_W = 560;
@@ -16,8 +18,74 @@ const int BOARD_Y = 50;
 
 const int PANEL_X = BOARD_X + BOARD_COLS * CELL + 30;
 
+// Colors: 0 = Empty, 1..7 = I, O, T, S, Z, J, L
+const int PIECE_R[8] = { 22,   0, 240, 170,  40, 235,  45, 245 };
+const int PIECE_G[8] = { 24, 215, 220,  60, 210,  55, 110, 150 };
+const int PIECE_B[8] = { 34, 235,  40, 230,  70,  55, 235,  35 };
+
+// 7 Tetrominoes x 4 rotations x 4 blocks (row offset, col offset)
+const int SHAPES[7][4][4][2] = {
+    // 0: I (Cyan)
+    {
+        { {1,0}, {1,1}, {1,2}, {1,3} },
+        { {0,2}, {1,2}, {2,2}, {3,2} },
+        { {2,0}, {2,1}, {2,2}, {2,3} },
+        { {0,1}, {1,1}, {2,1}, {3,1} }
+    },
+    // 1: O (Yellow)
+    {
+        { {0,1}, {0,2}, {1,1}, {1,2} },
+        { {0,1}, {0,2}, {1,1}, {1,2} },
+        { {0,1}, {0,2}, {1,1}, {1,2} },
+        { {0,1}, {0,2}, {1,1}, {1,2} }
+    },
+    // 2: T (Purple)
+    {
+        { {0,1}, {1,0}, {1,1}, {1,2} },
+        { {0,1}, {1,1}, {1,2}, {2,1} },
+        { {1,0}, {1,1}, {1,2}, {2,1} },
+        { {0,1}, {1,0}, {1,1}, {2,1} }
+    },
+    // 3: S (Green)
+    {
+        { {0,1}, {0,2}, {1,0}, {1,1} },
+        { {0,1}, {1,1}, {1,2}, {2,2} },
+        { {1,1}, {1,2}, {2,0}, {2,1} },
+        { {0,0}, {1,0}, {1,1}, {2,1} }
+    },
+    // 4: Z (Red)
+    {
+        { {0,0}, {0,1}, {1,1}, {1,2} },
+        { {0,2}, {1,1}, {1,2}, {2,1} },
+        { {1,0}, {1,1}, {2,1}, {2,2} },
+        { {0,1}, {1,0}, {1,1}, {2,0} }
+    },
+    // 5: J (Blue)
+    {
+        { {0,0}, {1,0}, {1,1}, {1,2} },
+        { {0,1}, {0,2}, {1,1}, {2,1} },
+        { {1,0}, {1,1}, {1,2}, {2,2} },
+        { {0,1}, {1,1}, {2,0}, {2,1} }
+    },
+    // 6: L (Orange)
+    {
+        { {0,2}, {1,0}, {1,1}, {1,2} },
+        { {0,1}, {1,1}, {2,1}, {2,2} },
+        { {1,0}, {1,1}, {1,2}, {2,0} },
+        { {0,0}, {0,1}, {1,1}, {2,1} }
+    }
+};
+
+struct Piece {
+    int type; // 0..6
+    int rot;  // 0..3
+    int row;
+    int col;
+};
+
 Picture img; // Draw everything into this Picture and display() will show it in a window.
 int board[BOARD_ROWS][BOARD_COLS];
+Piece current_piece;
 
 void plot_pixel(Picture& pic, int x, int y, int r, int g, int b) {
     if (x >= 0 && x < pic.W && y >= 0 && y < pic.H) {
@@ -54,6 +122,46 @@ void draw_rect_outline(Picture& pic, int x, int y, int w, int h, int r, int g, i
     }
 }
 
+int clamp_color(int val) {
+    if (val < 0) {
+        return 0;
+    }
+    if (val > 255) {
+        return 255;
+    }
+    return val;
+}
+
+void draw_cell(Picture& pic, int x, int y, int size, int color_id) {
+    int r = PIECE_R[color_id];
+    int g = PIECE_G[color_id];
+    int b = PIECE_B[color_id];
+
+    fill_rect(pic, x + 1, y + 1, size - 2, size - 2, r, g, b);
+
+    // Subtle top/left highlight
+    int hi_r = clamp_color(r + 45);
+    int hi_g = clamp_color(g + 45);
+    int hi_b = clamp_color(b + 45);
+    int i = 1;
+    while (i < size - 1) {
+        plot_pixel(pic, x + i, y + 1, hi_r, hi_g, hi_b);
+        plot_pixel(pic, x + 1, y + i, hi_r, hi_g, hi_b);
+        i++;
+    }
+
+    // Subtle bottom/right shadow
+    int sh_r = clamp_color(r - 45);
+    int sh_g = clamp_color(g - 45);
+    int sh_b = clamp_color(b - 45);
+    i = 1;
+    while (i < size - 1) {
+        plot_pixel(pic, x + i, y + size - 2, sh_r, sh_g, sh_b);
+        plot_pixel(pic, x + size - 2, y + i, sh_r, sh_g, sh_b);
+        i++;
+    }
+}
+
 void clear_board() {
     int r = 0;
     while (r < BOARD_ROWS) {
@@ -66,6 +174,46 @@ void clear_board() {
     }
 }
 
+bool can_place(int type, int rot, int row, int col) {
+    int i = 0;
+    while (i < 4) {
+        int br = row + SHAPES[type][rot][i][0];
+        int bc = col + SHAPES[type][rot][i][1];
+
+        if (bc < 0 || bc >= BOARD_COLS || br >= BOARD_ROWS) {
+            return false;
+        }
+        if (br >= 0) {
+            if (board[br][bc] != 0) {
+                return false;
+            }
+        }
+        i++;
+    }
+    return true;
+}
+
+void spawn_piece() {
+    current_piece.type = rand() % 7;
+    current_piece.rot = 0;
+    current_piece.row = 0;
+    current_piece.col = 3;
+}
+
+void draw_active_piece(Picture& pic) {
+    int i = 0;
+    while (i < 4) {
+        int br = current_piece.row + SHAPES[current_piece.type][current_piece.rot][i][0];
+        int bc = current_piece.col + SHAPES[current_piece.type][current_piece.rot][i][1];
+        if (br >= 0 && br < BOARD_ROWS && bc >= 0 && bc < BOARD_COLS) {
+            int cx = BOARD_X + bc * CELL;
+            int cy = BOARD_Y + br * CELL;
+            draw_cell(pic, cx, cy, CELL, current_piece.type + 1);
+        }
+        i++;
+    }
+}
+
 void draw_scene(Picture& pic) {
     // Background
     fill_rect(pic, 0, 0, pic.W, pic.H, 16, 18, 26);
@@ -75,19 +223,26 @@ void draw_scene(Picture& pic) {
     int board_h = BOARD_ROWS * CELL;
     draw_rect_outline(pic, BOARD_X - 2, BOARD_Y - 2, board_w + 4, board_h + 4, 140, 155, 185);
 
-    // Empty board grid cells
+    // Board grid cells (empty or locked)
     int r = 0;
     while (r < BOARD_ROWS) {
         int c = 0;
         while (c < BOARD_COLS) {
             int cx = BOARD_X + c * CELL;
             int cy = BOARD_Y + r * CELL;
-            fill_rect(pic, cx, cy, CELL, CELL, 22, 24, 34);
-            draw_rect_outline(pic, cx, cy, CELL, CELL, 34, 38, 52);
+            if (board[r][c] == 0) {
+                fill_rect(pic, cx, cy, CELL, CELL, 22, 24, 34);
+                draw_rect_outline(pic, cx, cy, CELL, CELL, 34, 38, 52);
+            } else {
+                draw_cell(pic, cx, cy, CELL, board[r][c]);
+            }
             c++;
         }
         r++;
     }
+
+    // Active falling piece
+    draw_active_piece(pic);
 
     // Right-hand side panel placeholder boxes (Next, Hold, Stats)
     int panel_w = 170;
@@ -102,15 +257,22 @@ void draw_scene(Picture& pic) {
 }
 
 int main() {
+    srand((unsigned int)time(0));
+
     img.W = WIN_W;
     img.H = WIN_H;
 
     clear_board();
-    cout << "Q: quit\n";
+    spawn_piece();
+
+    cout << "N: spawn random piece (test) | Q: quit\n";
 
     while (display(img, 60)) {
         if (is_key_pressed('Q')) {
             close_display();   // display() returns false next time, so the loop ends
+        }
+        if (is_key_pressed('N')) {
+            spawn_piece();
         }
         draw_scene(img);
     }
