@@ -1,8 +1,8 @@
 # CS26B Tetris Project
 
-**Name:**
+**Name: Muaaz Hassan**
 
-**Roll Number:**
+**Roll Number: BSCS26054**
 
 **Deadline:** 16 December 2026
 
