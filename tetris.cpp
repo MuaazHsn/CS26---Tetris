@@ -18,6 +18,11 @@ const int BOARD_Y = 50;
 
 const int PANEL_X = BOARD_X + BOARD_COLS * CELL + 30;
 
+// Key codes from manual.pdf
+const int KEY_RIGHT = 262;
+const int KEY_LEFT  = 263;
+const int KEY_DOWN  = 264;
+
 // Colors: 0 = Empty, 1..7 = I, O, T, S, Z, J, L
 const int PIECE_R[8] = { 22,   0, 240, 170,  40, 235,  45, 245 };
 const int PIECE_G[8] = { 24, 215, 220,  60, 210,  55, 110, 150 };
@@ -265,15 +270,58 @@ int main() {
     clear_board();
     spawn_piece();
 
-    cout << "N: spawn random piece (test) | Q: quit\n";
+    double fall_interval = 0.65;
+    double soft_drop_interval = 0.05;
+    double last_fall_time = get_time();
+    double last_soft_drop_time = get_time();
+
+    cout << "Left/Right: move | Down: soft drop | N: new piece | Q: quit\n";
 
     while (display(img, 60)) {
+        double now = get_time();
+
         if (is_key_pressed('Q')) {
             close_display();   // display() returns false next time, so the loop ends
         }
         if (is_key_pressed('N')) {
             spawn_piece();
+            last_fall_time = now;
         }
+
+        // Horizontal movement
+        if (is_key_pressed(KEY_LEFT)) {
+            if (can_place(current_piece.type, current_piece.rot, current_piece.row, current_piece.col - 1)) {
+                current_piece.col--;
+            }
+        }
+        if (is_key_pressed(KEY_RIGHT)) {
+            if (can_place(current_piece.type, current_piece.rot, current_piece.row, current_piece.col + 1)) {
+                current_piece.col++;
+            }
+        }
+
+        // Soft drop (hold Down)
+        if (is_key_down(KEY_DOWN)) {
+            if (now - last_soft_drop_time >= soft_drop_interval) {
+                if (can_place(current_piece.type, current_piece.rot, current_piece.row + 1, current_piece.col)) {
+                    current_piece.row++;
+                    last_fall_time = now;
+                }
+                last_soft_drop_time = now;
+            }
+        }
+
+        // Timer-based gravity
+        if (now - last_fall_time >= fall_interval) {
+            if (can_place(current_piece.type, current_piece.rot, current_piece.row + 1, current_piece.col)) {
+                current_piece.row++;
+            } else {
+                // Commit 4 will lock the piece onto the board here
+                spawn_piece();
+            }
+            last_fall_time = now;
+        }
+
         draw_scene(img);
     }
 
