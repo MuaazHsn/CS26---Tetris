@@ -22,6 +22,7 @@ const int PANEL_X = BOARD_X + BOARD_COLS * CELL + 30;
 const int KEY_RIGHT = 262;
 const int KEY_LEFT  = 263;
 const int KEY_DOWN  = 264;
+const int KEY_UP    = 265;
 
 // Colors: 0 = Empty, 1..7 = I, O, T, S, Z, J, L
 const int PIECE_R[8] = { 22,   0, 240, 170,  40, 235,  45, 245 };
@@ -205,6 +206,33 @@ void spawn_piece() {
     current_piece.col = 3;
 }
 
+void try_rotate(int dir) {
+    int new_rot = (current_piece.rot + dir + 4) % 4;
+    int kicks[5] = { 0, -1, 1, -2, 2 };
+    int i = 0;
+    while (i < 5) {
+        int test_col = current_piece.col + kicks[i];
+        if (can_place(current_piece.type, new_rot, current_piece.row, test_col)) {
+            current_piece.rot = new_rot;
+            current_piece.col = test_col;
+            return;
+        }
+        i++;
+    }
+}
+
+void lock_piece() {
+    int i = 0;
+    while (i < 4) {
+        int br = current_piece.row + SHAPES[current_piece.type][current_piece.rot][i][0];
+        int bc = current_piece.col + SHAPES[current_piece.type][current_piece.rot][i][1];
+        if (br >= 0 && br < BOARD_ROWS && bc >= 0 && bc < BOARD_COLS) {
+            board[br][bc] = current_piece.type + 1;
+        }
+        i++;
+    }
+}
+
 void draw_active_piece(Picture& pic) {
     int i = 0;
     while (i < 4) {
@@ -275,17 +303,13 @@ int main() {
     double last_fall_time = get_time();
     double last_soft_drop_time = get_time();
 
-    cout << "Left/Right: move | Down: soft drop | N: new piece | Q: quit\n";
+    cout << "Left/Right: move | Up/Z: rotate | Down: soft drop | Q: quit\n";
 
     while (display(img, 60)) {
         double now = get_time();
 
         if (is_key_pressed('Q')) {
             close_display();   // display() returns false next time, so the loop ends
-        }
-        if (is_key_pressed('N')) {
-            spawn_piece();
-            last_fall_time = now;
         }
 
         // Horizontal movement
@@ -298,6 +322,14 @@ int main() {
             if (can_place(current_piece.type, current_piece.rot, current_piece.row, current_piece.col + 1)) {
                 current_piece.col++;
             }
+        }
+
+        // Rotation with wall kicks
+        if (is_key_pressed(KEY_UP)) {
+            try_rotate(1);
+        }
+        if (is_key_pressed('Z')) {
+            try_rotate(-1);
         }
 
         // Soft drop (hold Down)
@@ -316,7 +348,7 @@ int main() {
             if (can_place(current_piece.type, current_piece.rot, current_piece.row + 1, current_piece.col)) {
                 current_piece.row++;
             } else {
-                // Commit 4 will lock the piece onto the board here
+                lock_piece();
                 spawn_piece();
             }
             last_fall_time = now;
