@@ -19,6 +19,7 @@ const int BOARD_Y = 50;
 const int PANEL_X = BOARD_X + BOARD_COLS * CELL + 30;
 
 // Key codes from manual.pdf
+const int KEY_SPACE = 32;
 const int KEY_RIGHT = 262;
 const int KEY_LEFT  = 263;
 const int KEY_DOWN  = 264;
@@ -93,6 +94,14 @@ Picture img; // Draw everything into this Picture and display() will show it in 
 int board[BOARD_ROWS][BOARD_COLS];
 Piece current_piece;
 
+int next_type = 0;
+int hold_type = -1;
+bool can_hold = true;
+
+int score = 0;
+int lines_cleared = 0;
+int level = 1;
+
 void plot_pixel(Picture& pic, int x, int y, int r, int g, int b) {
     if (x >= 0 && x < pic.W && y >= 0 && y < pic.H) {
         pic.pic[y][x][0] = (unsigned char)r;
@@ -126,6 +135,86 @@ void draw_rect_outline(Picture& pic, int x, int y, int w, int h, int r, int g, i
         plot_pixel(pic, x + w - 1, y + dy, r, g, b);
         dy++;
     }
+}
+
+// 3x5 bitmap font helper (returns 5 rows of 3 bits packed into 15-bit int)
+int get_glyph(char ch) {
+    if (ch == '0') { return 0b111101101101111; }
+    if (ch == '1') { return 0b010110010010111; }
+    if (ch == '2') { return 0b111001111100111; }
+    if (ch == '3') { return 0b111001111001111; }
+    if (ch == '4') { return 0b101101111001001; }
+    if (ch == '5') { return 0b111100111001111; }
+    if (ch == '6') { return 0b111100111101111; }
+    if (ch == '7') { return 0b111001001010010; }
+    if (ch == '8') { return 0b111101111101111; }
+    if (ch == '9') { return 0b111101111001111; }
+    if (ch == 'A') { return 0b111101111101101; }
+    if (ch == 'C') { return 0b111100100100111; }
+    if (ch == 'D') { return 0b110101101101110; }
+    if (ch == 'E') { return 0b111100110100111; }
+    if (ch == 'H') { return 0b101101111101101; }
+    if (ch == 'I') { return 0b111010010010111; }
+    if (ch == 'L') { return 0b100100100100111; }
+    if (ch == 'N') { return 0b101111111101101; }
+    if (ch == 'O') { return 0b111101101101111; }
+    if (ch == 'R') { return 0b110101110101101; }
+    if (ch == 'S') { return 0b111100111001111; }
+    if (ch == 'T') { return 0b111010010010010; }
+    if (ch == 'V') { return 0b101101101101010; }
+    if (ch == 'X') { return 0b101101010101101; }
+    return 0;
+}
+
+void draw_char(Picture& pic, int x, int y, char ch, int scale, int r, int g, int b) {
+    int bits = get_glyph(ch);
+    int row = 0;
+    while (row < 5) {
+        int col = 0;
+        while (col < 3) {
+            int bit_index = 14 - (row * 3 + col);
+            if ((bits >> bit_index) & 1) {
+                fill_rect(pic, x + col * scale, y + row * scale, scale, scale, r, g, b);
+            }
+            col++;
+        }
+        row++;
+    }
+}
+
+void draw_text(Picture& pic, int x, int y, const char str[], int scale, int r, int g, int b) {
+    int i = 0;
+    while (str[i] != '\0') {
+        draw_char(pic, x + i * (4 * scale), y, str[i], scale, r, g, b);
+        i++;
+    }
+}
+
+void draw_number(Picture& pic, int x, int y, int num, int scale, int r, int g, int b) {
+    char buf[16];
+    int len = 0;
+    if (num == 0) {
+        buf[0] = '0';
+        len = 1;
+    } else {
+        int temp = num;
+        while (temp > 0 && len < 15) {
+            buf[len] = (char)('0' + (temp % 10));
+            temp = temp / 10;
+            len++;
+        }
+        int left = 0;
+        int right = len - 1;
+        while (left < right) {
+            char t = buf[left];
+            buf[left] = buf[right];
+            buf[right] = t;
+            left++;
+            right--;
+        }
+    }
+    buf[len] = '\0';
+    draw_text(pic, x, y, buf, scale, r, g, b);
 }
 
 int clamp_color(int val) {
@@ -200,10 +289,33 @@ bool can_place(int type, int rot, int row, int col) {
 }
 
 void spawn_piece() {
-    current_piece.type = rand() % 7;
+    current_piece.type = next_type;
+    next_type = rand() % 7;
     current_piece.rot = 0;
     current_piece.row = 0;
     current_piece.col = 3;
+    can_hold = true;
+}
+
+void hold_current_piece() {
+    if (!can_hold) {
+        return;
+    }
+
+    if (hold_type == -1) {
+        hold_type = current_piece.type;
+        current_piece.type = next_type;
+        next_type = rand() % 7;
+    } else {
+        int temp = hold_type;
+        hold_type = current_piece.type;
+        current_piece.type = temp;
+    }
+
+    current_piece.rot = 0;
+    current_piece.row = 0;
+    current_piece.col = 3;
+    can_hold = false;
 }
 
 void try_rotate(int dir) {
@@ -233,6 +345,93 @@ void lock_piece() {
     }
 }
 
+int clear_full_lines() {
+    int cleared = 0;
+    int r = BOARD_ROWS - 1;
+    while (r >= 0) {
+        bool full = true;
+        int c = 0;
+        while (c < BOARD_COLS) {
+            if (board[r][c] == 0) {
+                full = false;
+            }
+            c++;
+        }
+
+        if (full) {
+            cleared++;
+            int shift_r = r;
+            while (shift_r > 0) {
+                int sc = 0;
+                while (sc < BOARD_COLS) {
+                    board[shift_r][sc] = board[shift_r - 1][sc];
+                    sc++;
+                }
+                shift_r--;
+            }
+            int tc = 0;
+            while (tc < BOARD_COLS) {
+                board[0][tc] = 0;
+                tc++;
+            }
+        } else {
+            r--;
+        }
+    }
+    return cleared;
+}
+
+void add_line_score(int cleared) {
+    if (cleared == 1) {
+        score = score + 100 * level;
+    } else if (cleared == 2) {
+        score = score + 300 * level;
+    } else if (cleared == 3) {
+        score = score + 500 * level;
+    } else if (cleared >= 4) {
+        score = score + 800 * level;
+    }
+
+    lines_cleared = lines_cleared + cleared;
+    level = (lines_cleared / 10) + 1;
+}
+
+double get_fall_interval() {
+    double interval = 0.65 - (level - 1) * 0.05;
+    if (interval < 0.10) {
+        interval = 0.10;
+    }
+    return interval;
+}
+
+int get_ghost_row() {
+    int gr = current_piece.row;
+    while (can_place(current_piece.type, current_piece.rot, gr + 1, current_piece.col)) {
+        gr++;
+    }
+    return gr;
+}
+
+void draw_ghost_piece(Picture& pic) {
+    int gr = get_ghost_row();
+    int cid = current_piece.type + 1;
+    int r = clamp_color(PIECE_R[cid] / 2 + 25);
+    int g = clamp_color(PIECE_G[cid] / 2 + 25);
+    int b = clamp_color(PIECE_B[cid] / 2 + 25);
+
+    int i = 0;
+    while (i < 4) {
+        int br = gr + SHAPES[current_piece.type][current_piece.rot][i][0];
+        int bc = current_piece.col + SHAPES[current_piece.type][current_piece.rot][i][1];
+        if (br >= 0 && br < BOARD_ROWS && bc >= 0 && bc < BOARD_COLS) {
+            int cx = BOARD_X + bc * CELL;
+            int cy = BOARD_Y + br * CELL;
+            draw_rect_outline(pic, cx + 2, cy + 2, CELL - 4, CELL - 4, r, g, b);
+        }
+        i++;
+    }
+}
+
 void draw_active_piece(Picture& pic) {
     int i = 0;
     while (i < 4) {
@@ -243,6 +442,31 @@ void draw_active_piece(Picture& pic) {
             int cy = BOARD_Y + br * CELL;
             draw_cell(pic, cx, cy, CELL, current_piece.type + 1);
         }
+        i++;
+    }
+}
+
+void draw_preview_piece(Picture& pic, int box_x, int box_y, int type) {
+    if (type < 0 || type > 6) {
+        return;
+    }
+    int mini = 20;
+    int offset_x = box_x + 42;
+    int offset_y = box_y + 42;
+
+    if (type == 0) {
+        offset_x = box_x + 45;
+        offset_y = box_y + 38;
+    } else if (type == 1) {
+        offset_x = box_x + 45;
+        offset_y = box_y + 46;
+    }
+
+    int i = 0;
+    while (i < 4) {
+        int pr = SHAPES[type][0][i][0];
+        int pc = SHAPES[type][0][i][1];
+        draw_cell(pic, offset_x + pc * mini, offset_y + pr * mini, mini, type + 1);
         i++;
     }
 }
@@ -274,19 +498,33 @@ void draw_scene(Picture& pic) {
         r++;
     }
 
-    // Active falling piece
+    // Ghost landing preview + active falling piece
+    draw_ghost_piece(pic);
     draw_active_piece(pic);
 
-    // Right-hand side panel placeholder boxes (Next, Hold, Stats)
+    // Right-hand side panel boxes (Next, Hold, Stats)
     int panel_w = 170;
+
     fill_rect(pic, PANEL_X, BOARD_Y, panel_w, 120, 24, 27, 38);
     draw_rect_outline(pic, PANEL_X, BOARD_Y, panel_w, 120, 90, 100, 125);
+    draw_text(pic, PANEL_X + 12, BOARD_Y + 10, "NEXT", 2, 185, 195, 220);
+    draw_preview_piece(pic, PANEL_X, BOARD_Y, next_type);
 
     fill_rect(pic, PANEL_X, BOARD_Y + 140, panel_w, 120, 24, 27, 38);
     draw_rect_outline(pic, PANEL_X, BOARD_Y + 140, panel_w, 120, 90, 100, 125);
+    draw_text(pic, PANEL_X + 12, BOARD_Y + 150, "HOLD", 2, 185, 195, 220);
+    draw_preview_piece(pic, PANEL_X, BOARD_Y + 140, hold_type);
 
-    fill_rect(pic, PANEL_X, BOARD_Y + 280, panel_w, 150, 24, 27, 38);
-    draw_rect_outline(pic, PANEL_X, BOARD_Y + 280, panel_w, 150, 90, 100, 125);
+    fill_rect(pic, PANEL_X, BOARD_Y + 280, panel_w, 170, 24, 27, 38);
+    draw_rect_outline(pic, PANEL_X, BOARD_Y + 280, panel_w, 170, 90, 100, 125);
+    draw_text(pic, PANEL_X + 12, BOARD_Y + 294, "SCORE", 2, 185, 195, 220);
+    draw_number(pic, PANEL_X + 12, BOARD_Y + 314, score, 3, 255, 255, 255);
+
+    draw_text(pic, PANEL_X + 12, BOARD_Y + 346, "LEVEL", 2, 185, 195, 220);
+    draw_number(pic, PANEL_X + 12, BOARD_Y + 366, level, 3, 240, 220, 40);
+
+    draw_text(pic, PANEL_X + 12, BOARD_Y + 398, "LINES", 2, 185, 195, 220);
+    draw_number(pic, PANEL_X + 12, BOARD_Y + 418, lines_cleared, 3, 40, 210, 70);
 }
 
 int main() {
@@ -296,14 +534,14 @@ int main() {
     img.H = WIN_H;
 
     clear_board();
+    next_type = rand() % 7;
     spawn_piece();
 
-    double fall_interval = 0.65;
     double soft_drop_interval = 0.05;
     double last_fall_time = get_time();
     double last_soft_drop_time = get_time();
 
-    cout << "Left/Right: move | Up/Z: rotate | Down: soft drop | Q: quit\n";
+    cout << "Left/Right: move | Up/Z: rotate | Down: soft drop | Space: hard drop | C: hold | Q: quit\n";
 
     while (display(img, 60)) {
         double now = get_time();
@@ -332,11 +570,35 @@ int main() {
             try_rotate(-1);
         }
 
+        // Hold piece
+        if (is_key_pressed('C')) {
+            hold_current_piece();
+            last_fall_time = now;
+        }
+
+        // Hard drop (Space)
+        if (is_key_pressed(KEY_SPACE)) {
+            int dropped = 0;
+            while (can_place(current_piece.type, current_piece.rot, current_piece.row + 1, current_piece.col)) {
+                current_piece.row++;
+                dropped++;
+            }
+            score = score + dropped * 2;
+            lock_piece();
+            int cleared = clear_full_lines();
+            if (cleared > 0) {
+                add_line_score(cleared);
+            }
+            spawn_piece();
+            last_fall_time = now;
+        }
+
         // Soft drop (hold Down)
         if (is_key_down(KEY_DOWN)) {
             if (now - last_soft_drop_time >= soft_drop_interval) {
                 if (can_place(current_piece.type, current_piece.rot, current_piece.row + 1, current_piece.col)) {
                     current_piece.row++;
+                    score = score + 1;
                     last_fall_time = now;
                 }
                 last_soft_drop_time = now;
@@ -344,11 +606,15 @@ int main() {
         }
 
         // Timer-based gravity
-        if (now - last_fall_time >= fall_interval) {
+        if (now - last_fall_time >= get_fall_interval()) {
             if (can_place(current_piece.type, current_piece.rot, current_piece.row + 1, current_piece.col)) {
                 current_piece.row++;
             } else {
                 lock_piece();
+                int cleared = clear_full_lines();
+                if (cleared > 0) {
+                    add_line_score(cleared);
+                }
                 spawn_piece();
             }
             last_fall_time = now;
