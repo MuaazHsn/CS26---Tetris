@@ -102,6 +102,9 @@ int score = 0;
 int lines_cleared = 0;
 int level = 1;
 
+bool paused = false;
+bool game_over = false;
+
 void plot_pixel(Picture& pic, int x, int y, int r, int g, int b) {
     if (x >= 0 && x < pic.W && y >= 0 && y < pic.H) {
         pic.pic[y][x][0] = (unsigned char)r;
@@ -153,14 +156,18 @@ int get_glyph(char ch) {
     if (ch == 'C') { return 0b111100100100111; }
     if (ch == 'D') { return 0b110101101101110; }
     if (ch == 'E') { return 0b111100110100111; }
+    if (ch == 'G') { return 0b111100101101111; }
     if (ch == 'H') { return 0b101101111101101; }
     if (ch == 'I') { return 0b111010010010111; }
     if (ch == 'L') { return 0b100100100100111; }
+    if (ch == 'M') { return 0b101111111101101; }
     if (ch == 'N') { return 0b101111111101101; }
     if (ch == 'O') { return 0b111101101101111; }
+    if (ch == 'P') { return 0b111101111100100; }
     if (ch == 'R') { return 0b110101110101101; }
     if (ch == 'S') { return 0b111100111001111; }
     if (ch == 'T') { return 0b111010010010010; }
+    if (ch == 'U') { return 0b101101101101111; }
     if (ch == 'V') { return 0b101101101101010; }
     if (ch == 'X') { return 0b101101010101101; }
     return 0;
@@ -295,6 +302,23 @@ void spawn_piece() {
     current_piece.row = 0;
     current_piece.col = 3;
     can_hold = true;
+
+    if (!can_place(current_piece.type, current_piece.rot, current_piece.row, current_piece.col)) {
+        game_over = true;
+    }
+}
+
+void reset_game() {
+    clear_board();
+    score = 0;
+    lines_cleared = 0;
+    level = 1;
+    hold_type = -1;
+    can_hold = true;
+    paused = false;
+    game_over = false;
+    next_type = rand() % 7;
+    spawn_piece();
 }
 
 void hold_current_piece() {
@@ -499,8 +523,23 @@ void draw_scene(Picture& pic) {
     }
 
     // Ghost landing preview + active falling piece
-    draw_ghost_piece(pic);
-    draw_active_piece(pic);
+    if (!game_over) {
+        draw_ghost_piece(pic);
+        draw_active_piece(pic);
+    }
+
+    // Overlay banner for Pause or Game Over
+    if (paused && !game_over) {
+        fill_rect(pic, BOARD_X + 35, BOARD_Y + 235, 210, 70, 20, 22, 34);
+        draw_rect_outline(pic, BOARD_X + 35, BOARD_Y + 235, 210, 70, 240, 220, 40);
+        draw_text(pic, BOARD_X + 92, BOARD_Y + 260, "PAUSED", 4, 240, 220, 40);
+    }
+    if (game_over) {
+        fill_rect(pic, BOARD_X + 25, BOARD_Y + 220, 230, 100, 24, 18, 22);
+        draw_rect_outline(pic, BOARD_X + 25, BOARD_Y + 220, 230, 100, 235, 55, 55);
+        draw_text(pic, BOARD_X + 70, BOARD_Y + 240, "GAME OVER", 4, 235, 55, 55);
+        draw_text(pic, BOARD_X + 68, BOARD_Y + 286, "R RESTART", 3, 220, 225, 235);
+    }
 
     // Right-hand side panel boxes (Next, Hold, Stats)
     int panel_w = 170;
@@ -533,91 +572,101 @@ int main() {
     img.W = WIN_W;
     img.H = WIN_H;
 
-    clear_board();
-    next_type = rand() % 7;
-    spawn_piece();
+    reset_game();
 
     double soft_drop_interval = 0.05;
     double last_fall_time = get_time();
     double last_soft_drop_time = get_time();
 
-    cout << "Left/Right: move | Up/Z: rotate | Down: soft drop | Space: hard drop | C: hold | Q: quit\n";
+    cout << "Left/Right: move | Up/Z: rotate | Down: soft drop | Space: hard drop | C: hold | P: pause | R: restart | Q: quit\n";
 
     while (display(img, 60)) {
         double now = get_time();
 
         if (is_key_pressed('Q')) {
-            close_display();   // display() returns false next time, so the loop ends
+            close_display();
         }
-
-        // Horizontal movement
-        if (is_key_pressed(KEY_LEFT)) {
-            if (can_place(current_piece.type, current_piece.rot, current_piece.row, current_piece.col - 1)) {
-                current_piece.col--;
-            }
-        }
-        if (is_key_pressed(KEY_RIGHT)) {
-            if (can_place(current_piece.type, current_piece.rot, current_piece.row, current_piece.col + 1)) {
-                current_piece.col++;
-            }
-        }
-
-        // Rotation with wall kicks
-        if (is_key_pressed(KEY_UP)) {
-            try_rotate(1);
-        }
-        if (is_key_pressed('Z')) {
-            try_rotate(-1);
-        }
-
-        // Hold piece
-        if (is_key_pressed('C')) {
-            hold_current_piece();
+        if (is_key_pressed('R')) {
+            reset_game();
             last_fall_time = now;
         }
-
-        // Hard drop (Space)
-        if (is_key_pressed(KEY_SPACE)) {
-            int dropped = 0;
-            while (can_place(current_piece.type, current_piece.rot, current_piece.row + 1, current_piece.col)) {
-                current_piece.row++;
-                dropped++;
+        if (is_key_pressed('P')) {
+            if (!game_over) {
+                paused = !paused;
+                last_fall_time = now;
             }
-            score = score + dropped * 2;
-            lock_piece();
-            int cleared = clear_full_lines();
-            if (cleared > 0) {
-                add_line_score(cleared);
-            }
-            spawn_piece();
-            last_fall_time = now;
         }
 
-        // Soft drop (hold Down)
-        if (is_key_down(KEY_DOWN)) {
-            if (now - last_soft_drop_time >= soft_drop_interval) {
-                if (can_place(current_piece.type, current_piece.rot, current_piece.row + 1, current_piece.col)) {
-                    current_piece.row++;
-                    score = score + 1;
-                    last_fall_time = now;
+        if (!paused && !game_over) {
+            // Horizontal movement
+            if (is_key_pressed(KEY_LEFT)) {
+                if (can_place(current_piece.type, current_piece.rot, current_piece.row, current_piece.col - 1)) {
+                    current_piece.col--;
                 }
-                last_soft_drop_time = now;
             }
-        }
+            if (is_key_pressed(KEY_RIGHT)) {
+                if (can_place(current_piece.type, current_piece.rot, current_piece.row, current_piece.col + 1)) {
+                    current_piece.col++;
+                }
+            }
 
-        // Timer-based gravity
-        if (now - last_fall_time >= get_fall_interval()) {
-            if (can_place(current_piece.type, current_piece.rot, current_piece.row + 1, current_piece.col)) {
-                current_piece.row++;
-            } else {
+            // Rotation with wall kicks
+            if (is_key_pressed(KEY_UP)) {
+                try_rotate(1);
+            }
+            if (is_key_pressed('Z')) {
+                try_rotate(-1);
+            }
+
+            // Hold piece
+            if (is_key_pressed('C')) {
+                hold_current_piece();
+                last_fall_time = now;
+            }
+
+            // Hard drop (Space)
+            if (is_key_pressed(KEY_SPACE)) {
+                int dropped = 0;
+                while (can_place(current_piece.type, current_piece.rot, current_piece.row + 1, current_piece.col)) {
+                    current_piece.row++;
+                    dropped++;
+                }
+                score = score + dropped * 2;
                 lock_piece();
                 int cleared = clear_full_lines();
                 if (cleared > 0) {
                     add_line_score(cleared);
                 }
                 spawn_piece();
+                last_fall_time = now;
             }
-            last_fall_time = now;
+
+            // Soft drop (hold Down)
+            if (is_key_down(KEY_DOWN)) {
+                if (now - last_soft_drop_time >= soft_drop_interval) {
+                    if (can_place(current_piece.type, current_piece.rot, current_piece.row + 1, current_piece.col)) {
+                        current_piece.row++;
+                        score = score + 1;
+                        last_fall_time = now;
+                    }
+                    last_soft_drop_time = now;
+                }
+            }
+
+            // Timer-based gravity
+            if (now - last_fall_time >= get_fall_interval()) {
+                if (can_place(current_piece.type, current_piece.rot, current_piece.row + 1, current_piece.col)) {
+                    current_piece.row++;
+                } else {
+                    lock_piece();
+                    int cleared = clear_full_lines();
+                    if (cleared > 0) {
+                        add_line_score(cleared);
+                    }
+                    spawn_piece();
+                }
+                last_fall_time = now;
+            }
         }
 
         draw_scene(img);
